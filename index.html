@@ -349,6 +349,13 @@ table.rs-mgr{width:200px;min-width:0;border-collapse:collapse;font-size:11px}
 <div class="role-hint">관리자에게 위 이메일을 알려 구성원 등록을 요청하세요. 등록 후 다시 로그인하면 됩니다.</div>
 <button class="btn btn-ghost w-full mt-3" style="justify-content:center;" onclick="window.signOut()">다른 계정으로 로그인</button>
 </div>
+<div id="login-inapp" class="login-state">
+<div style="font-size:14px;font-weight:600;margin-bottom:8px;">기본 브라우저에서 열어 주세요</div>
+<div class="text-muted" style="font-size:13px;margin-bottom:16px;line-height:1.6;">카카오톡·네이버 등 앱 안의 브라우저에서는 구글 정책상 Google 로그인이 차단됩니다.<br>Chrome 또는 Safari에서 열어야 로그인할 수 있습니다.</div>
+<button class="btn btn-primary w-full" id="openExternalBtn" style="justify-content:center;padding:14px;" onclick="window.openInExternalBrowser()">Chrome / Safari로 열기</button>
+<button class="btn btn-ghost w-full mt-3" style="justify-content:center;" onclick="window.copySiteUrl()">🔗 주소 복사하기</button>
+<div class="role-hint" id="inappHint">버튼이 동작하지 않으면 화면 오른쪽 위(또는 아래)의 <strong>⋮ / ⋯ / 공유</strong> 메뉴에서 <strong>"다른 브라우저로 열기"</strong> 또는 <strong>"Safari로 열기"</strong>를 누르세요. 주소를 복사해 Chrome·Safari 주소창에 붙여넣어도 됩니다.</div>
+</div>
 <div id="login-error" class="login-state">
 <div style="font-size:14px;font-weight:600;color:var(--danger);margin-bottom:8px;">서버에 연결할 수 없습니다</div>
 <div class="role-hint" id="loginErrorText">Firebase 스크립트를 불러오지 못했습니다. 인터넷 연결, 업무망 차단(망분리·방화벽) 여부를 확인하세요. gstatic.com, firebaseio.com, googleapis.com 접속이 필요합니다.</div>
@@ -906,10 +913,35 @@ window.updateUndoRedo = function(){
 function showLoginState(state, email){
   document.getElementById('appShell').style.display = 'none';
   document.getElementById('loginScreen').style.display = 'flex';
-  ['loading','signedout','denied','error'].forEach(s => document.getElementById('login-' + s).classList.toggle('show', s === state));
+  ['loading','signedout','denied','error','inapp'].forEach(s => document.getElementById('login-' + s).classList.toggle('show', s === state));
   if(state === 'denied') document.getElementById('deniedEmail').textContent = email || '';
 }
+/* 앱 내장 브라우저(웹뷰) 감지: Google은 웹뷰에서 OAuth 로그인을 차단함(403 disallowed_useragent) */
+const _ua = navigator.userAgent || '';
+const isInAppBrowser = /KAKAOTALK|NAVER\(inapp|DaumApps|Line\/|Instagram|FBAN|FBAV|FB_IAB|everytimeApp|BAND\/|Whale\/.*inapp|SamsungBrowser\/.*CrossApp|; wv\)/i.test(_ua)
+  || (/iPhone|iPad|iPod/i.test(_ua) && !/Safari\//i.test(_ua) && !/CriOS|FxiOS|EdgiOS/i.test(_ua));
+const isAndroid = /Android/i.test(_ua), isIOS = /iPhone|iPad|iPod/i.test(_ua);
+window.openInExternalBrowser = function(){
+  const url = location.href;
+  if(/KAKAOTALK/i.test(_ua)){ location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(url); return; }
+  if(/Line\//i.test(_ua)){ location.href = url + (url.indexOf('?') < 0 ? '?' : '&') + 'openExternalBrowser=1'; return; }
+  if(isAndroid){ location.href = 'intent://' + url.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end'; return; }
+  window.copySiteUrl();
+  window.showToast('Safari를 열고 주소창에 붙여넣어 주세요','info');
+};
+window.copySiteUrl = function(){
+  const url = location.origin + location.pathname;
+  const done = () => window.showToast('주소를 복사했습니다. Chrome·Safari 주소창에 붙여넣으세요','success');
+  const fallback = () => {
+    const t = document.createElement('textarea'); t.value = url; t.style.position = 'fixed'; t.style.opacity = '0';
+    document.body.appendChild(t); t.select();
+    try{ document.execCommand('copy'); done(); }catch(e){ window.prompt('아래 주소를 복사하세요', url); }
+    t.remove();
+  };
+  if(navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(url).then(done, fallback); else fallback();
+};
 window.signIn = function(){
+  if(isInAppBrowser){ showLoginState('inapp'); return; }
   if(location.protocol === 'file:'){
     document.getElementById('loginErrorText').textContent = '파일을 직접 연 상태(file://)에서는 로그인할 수 없습니다. 배포된 웹 주소(https://…)로 접속하세요.';
     showLoginState('error'); return;
@@ -917,7 +949,9 @@ window.signIn = function(){
   const provider = new firebase.auth.GoogleAuthProvider();
   provider.setCustomParameters({prompt:'select_account'});
   auth.signInWithPopup(provider).catch(e => {
-    if(e.code === 'auth/popup-blocked') return auth.signInWithRedirect(provider);
+    /* 리디렉션 방식은 github.io ↔ firebaseapp.com 도메인이 달라 모바일 Safari·Chrome에서 로그인 상태가 유실되므로 사용하지 않음 */
+    if(e.code === 'auth/popup-blocked'){ window.showToast('팝업이 차단되었습니다. 브라우저에서 이 사이트의 팝업을 허용한 뒤 다시 눌러 주세요.','error'); return; }
+    if(e.code === 'auth/operation-not-supported-in-this-environment' || e.code === 'auth/web-storage-unsupported'){ showLoginState('inapp'); return; }
     if(e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') window.showToast('로그인 실패: ' + e.message,'error');
   });
 };
@@ -1055,6 +1089,8 @@ window.init = function(){
   const filterRoom = document.getElementById('filterRoom');
   window.rooms.forEach(r => { const o = document.createElement('option'); o.value = r; o.textContent = r; filterRoom.appendChild(o); });
   if(!auth || !database){ showLoginState('error'); return; }
+  /* 카카오톡 인앱 브라우저면 바로 기본 브라우저로 넘김 */
+  if(isInAppBrowser && /KAKAOTALK/i.test(_ua)){ window.openInExternalBrowser(); }
   resetSessionState();
   auth.onAuthStateChanged(user => {
     resetSessionState();
