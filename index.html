@@ -340,7 +340,8 @@ table.rs-mgr{width:200px;min-width:0;border-collapse:collapse;font-size:11px}
 <div class="role-subtitle">서부여성발전센터 · 강의실 통합 관리 · v3.1</div>
 <div id="login-loading" class="login-state show"><div class="text-muted">로그인 상태 확인 중…</div></div>
 <div id="login-signedout" class="login-state">
-<button class="btn btn-primary w-full" style="justify-content:center;padding:14px;" onclick="window.signIn()">Google 계정으로 로그인</button>
+<div id="gisButton" style="display:none;justify-content:center;min-height:44px;"></div>
+<button id="firebaseLoginBtn" class="btn btn-primary w-full" style="justify-content:center;padding:14px;" onclick="window.signIn()">Google 계정으로 로그인</button>
 <div class="role-hint">🔐 등록된 직원 계정만 사용할 수 있습니다. 처음 사용하시면 로그인 후 표시되는 이메일을 관리자에게 알려 등록을 요청하세요.</div>
 </div>
 <div id="login-denied" class="login-state">
@@ -658,6 +659,7 @@ table.rs-mgr{width:200px;min-width:0;border-collapse:collapse;font-size:11px}
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer onload="window._gisReady && window._gisReady()"></script>
 <script>
 const APP_VERSION = '3.1';
 const PII_RETENTION_DAYS = 30;
@@ -670,6 +672,15 @@ const firebaseConfig = {
     messagingSenderId: "336179508315",
     appId: "1:336179508315:web:02eb5553d16b7342383b7e"
 };
+/* Google 로그인 버튼(Google Identity Services)용 OAuth 웹 클라이언트 ID.
+   Firebase 콘솔 > Authentication > 로그인 방법 > Google > 웹 SDK 구성 > '웹 클라이언트 ID' 값.
+   Google Cloud 콘솔 > API 및 서비스 > 사용자 인증 정보 > 해당 클라이언트의 '승인된 JavaScript 원본'에
+   https://seobu-classroom.github.io 가 있어야 함.
+   설정하면 Firebase 로그인 창(firebaseapp.com)을 거치지 않으므로 아이폰 Safari의 저장공간 차단 영향을 받지 않음.
+   비워 두면 기존 Firebase 팝업 로그인 사용. */
+const GOOGLE_CLIENT_ID = '336179508315-98s5iopqhqi5psfedhr5o4n3a0nv8faa.apps.googleusercontent.com';
+/* 지금은 기존 방식이 안 되는 아이폰·아이패드에서만 사용. PC에서도 쓰려면 true */
+const GIS_ALL_DEVICES = false;
 /* Firebase 스크립트가 차단돼도(망분리 등) 앱 전체가 멈추지 않도록 확인 후 초기화 */
 var database = null, auth = null;
 if(typeof firebase !== 'undefined' && firebase.auth && firebase.database){
@@ -955,7 +966,30 @@ window.signIn = function(){
     if(e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') window.showToast('로그인 실패: ' + e.message,'error');
   });
 };
-window.signOut = function(){ if(auth) auth.signOut(); };
+window.signOut = function(){
+  try{ if(window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect(); }catch(e){}
+  if(auth) auth.signOut();
+};
+/* Google 공식 로그인 버튼 → ID 토큰을 받아 Firebase에 직접 로그인 (firebaseapp.com 경유 없음) */
+window._gisReady = function(){
+  if(!GOOGLE_CLIENT_ID || !auth || isInAppBrowser || !(GIS_ALL_DEVICES || isIOS || (/Macintosh/.test(_ua) && navigator.maxTouchPoints > 1)) || !(window.google && google.accounts && google.accounts.id)) return;
+  try{
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: resp => {
+        auth.signInWithCredential(firebase.auth.GoogleAuthProvider.credential(resp.credential))
+          .catch(e => window.showToast('로그인 실패: ' + e.message,'error'));
+      },
+      ux_mode: 'popup', auto_select: false, cancel_on_tap_outside: true
+    });
+    const box = document.getElementById('gisButton');
+    const w = Math.min(400, Math.max(200, (box.parentElement.clientWidth || 300)));
+    google.accounts.id.renderButton(box, {type:'standard', theme:'filled_blue', size:'large', text:'signin_with', shape:'rectangular', locale:'ko', width: w});
+    box.style.display = 'flex';
+    document.getElementById('firebaseLoginBtn').style.display = 'none';
+  }catch(e){ console.error('Google 로그인 버튼 초기화 실패', e); }
+};
+if(window.google && google.accounts && google.accounts.id) window._gisReady();
 const _listeners = [];
 function listen(path, cb){
   const ref = database.ref(path);
