@@ -354,8 +354,9 @@ table.rs-mgr{width:200px;min-width:0;border-collapse:collapse;font-size:11px}
 <div style="font-size:14px;font-weight:600;margin-bottom:8px;">기본 브라우저에서 열어 주세요</div>
 <div class="text-muted" style="font-size:13px;margin-bottom:16px;line-height:1.6;">카카오톡·네이버 등 앱 안의 브라우저에서는 구글 정책상 Google 로그인이 차단됩니다.<br>Chrome 또는 Safari에서 열어야 로그인할 수 있습니다.</div>
 <button class="btn btn-primary w-full" id="openExternalBtn" style="justify-content:center;padding:14px;" onclick="window.openInExternalBrowser()">Chrome / Safari로 열기</button>
+<button class="btn btn-ghost w-full mt-3" id="openChromeBtn" style="justify-content:center;display:none;" onclick="window.openInChrome()">Chrome으로 열기 (Chrome 설치된 경우)</button>
 <button class="btn btn-ghost w-full mt-3" style="justify-content:center;" onclick="window.copySiteUrl()">🔗 주소 복사하기</button>
-<div class="role-hint" id="inappHint">버튼이 동작하지 않으면 화면 오른쪽 위(또는 아래)의 <strong>⋮ / ⋯ / 공유</strong> 메뉴에서 <strong>"다른 브라우저로 열기"</strong> 또는 <strong>"Safari로 열기"</strong>를 누르세요. 주소를 복사해 Chrome·Safari 주소창에 붙여넣어도 됩니다.</div>
+<div class="role-hint" id="inappHint">버튼이 동작하지 않으면 화면 아래(또는 오른쪽 위)의 <strong>공유 버튼 / ⋮ / ⋯</strong> 메뉴에서 <strong>"다른 브라우저로 열기"</strong> 또는 <strong>"Safari로 열기"</strong>를 누르세요. 주소를 복사해 Chrome·Safari 주소창에 붙여넣어도 됩니다.</div>
 </div>
 <div id="login-error" class="login-state">
 <div style="font-size:14px;font-weight:600;color:var(--danger);margin-bottom:8px;">서버에 연결할 수 없습니다</div>
@@ -925,6 +926,8 @@ function showLoginState(state, email){
   document.getElementById('appShell').style.display = 'none';
   document.getElementById('loginScreen').style.display = 'flex';
   ['loading','signedout','denied','error','inapp'].forEach(s => document.getElementById('login-' + s).classList.toggle('show', s === state));
+  if(state === 'inapp'){ const cb = document.getElementById('openChromeBtn'); if(cb) cb.style.display = isIOS ? 'flex' : 'none';
+    const ob = document.getElementById('openExternalBtn'); if(ob) ob.textContent = isIOS ? 'Safari로 열기' : 'Chrome으로 열기'; }
   if(state === 'denied') document.getElementById('deniedEmail').textContent = email || '';
 }
 /* 앱 내장 브라우저(웹뷰) 감지: Google은 웹뷰에서 OAuth 로그인을 차단함(403 disallowed_useragent) */
@@ -937,12 +940,30 @@ window.openInExternalBrowser = function(){
   if(/KAKAOTALK/i.test(_ua)){ location.href = 'kakaotalk://web/openExternal?url=' + encodeURIComponent(url); return; }
   if(/Line\//i.test(_ua)){ location.href = url + (url.indexOf('?') < 0 ? '?' : '&') + 'openExternalBrowser=1'; return; }
   if(isAndroid){ location.href = 'intent://' + url.replace(/^https?:\/\//, '') + '#Intent;scheme=https;package=com.android.chrome;end'; return; }
+  if(isIOS){
+    /* iOS 17 이상: x-safari-https:// 로 Safari를 직접 엶. 앱이 막거나 구버전이면 1.5초 뒤 주소 복사로 대체 */
+    let left = false;
+    const onHide = () => { left = true; };
+    document.addEventListener('visibilitychange', onHide, {once:true});
+    window.addEventListener('pagehide', onHide, {once:true});
+    location.href = 'x-safari-' + url;
+    setTimeout(() => {
+      if(left || document.hidden) return;
+      window.copySiteUrl(true);
+      window.showToast('Safari를 열 수 없어 주소를 복사했습니다. 아래 공유 버튼 → "Safari로 열기"를 누르거나 Safari 주소창에 붙여넣으세요','info');
+    }, 1500);
+    return;
+  }
   window.copySiteUrl();
   window.showToast('Safari를 열고 주소창에 붙여넣어 주세요','info');
 };
-window.copySiteUrl = function(){
+window.openInChrome = function(){
+  const rest = location.href.replace(/^https?:\/\//, '');
+  location.href = isAndroid ? 'intent://' + rest + '#Intent;scheme=https;package=com.android.chrome;end' : 'googlechromes://' + rest;
+};
+window.copySiteUrl = function(silent){
   const url = location.origin + location.pathname;
-  const done = () => window.showToast('주소를 복사했습니다. Chrome·Safari 주소창에 붙여넣으세요','success');
+  const done = () => { if(!silent) window.showToast('주소를 복사했습니다. Chrome·Safari 주소창에 붙여넣으세요','success'); };
   const fallback = () => {
     const t = document.createElement('textarea'); t.value = url; t.style.position = 'fixed'; t.style.opacity = '0';
     document.body.appendChild(t); t.select();
